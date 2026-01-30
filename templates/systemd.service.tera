@@ -1,0 +1,28 @@
+[Unit]
+Description=Dana project {{ slug }}
+After=network.target
+
+[Service]
+Type=simple
+User={{ user }}
+WorkingDirectory={{ current_path }}/app
+EnvironmentFile={{ env_path }}
+ExecStart=/usr/bin/npm start
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+ReadWritePaths={{ shared_path }} {{ repo_path }} {{ releases_path }}
+CPUQuota={{ cpu_quota }}
+MemoryMax={{ memory_max }}
+TasksMax={{ tasks_max }}
+
+[Install]
+WantedBy=multi-user.target

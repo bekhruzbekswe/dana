@@ -1,0 +1,28 @@
+base_domain = "example.com"
+bind_addr = "127.0.0.1"
+bind_port = 8080
+database_url = "sqlite:///srv/dana/dana.db"
+projects_root = "/srv/dana/projects"
+port_range_start = 20000
+port_range_end = 40000
+deploy_retention = 5
+systemd_unit_dir = "/etc/systemd/system"
+nginx_conf_dir = "/etc/nginx/conf.d/dana"
+frontend_base_url = "https://app.example.com"
+jwt_secret = "CHANGE_ME_DEV_SECRET"
+jwt_issuer = "danad"
+jwt_ttl_seconds = 3600
+cors_allowed_origins = ["https://app.example.com", "http://localhost:5173"]
+enable_provisioning = true
+enable_deploy = true
+
+[github.oauth]
+client_id = "GITHUB_OAUTH_CLIENT_ID"
+client_secret = "GITHUB_OAUTH_CLIENT_SECRET"
+callback_url = "https://api.example.com/v1/oauth/github/callback"
+
+[github.app]
+app_id = "GITHUB_APP_ID"
+app_slug = "your-github-app-slug"
+private_key_path = "/srv/dana/github-app.pem"
+webhook_secret = "GITHUB_WEBHOOK_SECRET"
