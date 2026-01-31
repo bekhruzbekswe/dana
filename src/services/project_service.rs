@@ -6,7 +6,7 @@ use crate::{
         create_project::CreateProjectRequest,
         github_link::GithubLinkRequest,
     },
-    services::deploy_service,
+    services::job_service,
 };
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -110,11 +110,7 @@ pub async fn update_project_status(
     let project = fetch_project(&state.pool, project_id).await?;
 
     if status == "active" {
-        if state.config.enable_deploy {
-            deploy_service::enqueue_deploy(state, &project.id).await?;
-        } else {
-            tracing::warn!(project_id = %project.id, "deploy disabled, skipping");
-        }
+        job_service::enqueue_project_job(&state.pool, &project.id).await?;
     }
 
     Ok(AdminProjectUpdateResponse {

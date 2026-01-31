@@ -1,0 +1,87 @@
+#!/bin/sh
+set -eu
+
+COMMAND=${1:-}
+SERVICE=${2:-}
+
+PID_DIR=/run/dana
+LOG_DIR=/var/log/dana
+
+mkdir -p "$PID_DIR" "$LOG_DIR"
+
+case "$COMMAND" in
+  daemon-reload)
+    exit 0
+    ;;
+  restart)
+    UNIT_FILE="/etc/systemd/system/${SERVICE}.service"
+    if [ ! -f "$UNIT_FILE" ]; then
+      echo "unit not found" >&2
+      exit 1
+    fi
+
+    EXEC_START=$(grep '^ExecStart=' "$UNIT_FILE" | head -n1 | cut -d= -f2-)
+    WORKDIR=$(grep '^WorkingDirectory=' "$UNIT_FILE" | head -n1 | cut -d= -f2-)
+    ENV_FILE=$(grep '^EnvironmentFile=' "$UNIT_FILE" | head -n1 | cut -d= -f2-)
+    USER_NAME=$(grep '^User=' "$UNIT_FILE" | head -n1 | cut -d= -f2-)
+
+    PID_FILE="$PID_DIR/${SERVICE}.pid"
+    LOG_FILE="$LOG_DIR/${SERVICE}.log"
+
+    if [ -f "$PID_FILE" ]; then
+      OLD_PID=$(cat "$PID_FILE") || true
+      if [ -n "${OLD_PID:-}" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+        kill "$OLD_PID" || true
+        sleep 1
+      fi
+    fi
+
+    set +e
+    if [ -n "$ENV_FILE" ] && [ -f "$ENV_FILE" ]; then
+      set -a
+      . "$ENV_FILE"
+      set +a
+    fi
+    set -e
+
+    if [ -z "$WORKDIR" ]; then
+      WORKDIR="/"
+    fi
+
+    if [ -z "$USER_NAME" ]; then
+      USER_NAME="root"
+    fi
+
+    if [ "$USER_NAME" = "root" ]; then
+      sh -c "cd '$WORKDIR'; $EXEC_START" >>"$LOG_FILE" 2>&1 &
+    else
+      su -s /bin/sh -c "cd '$WORKDIR'; $EXEC_START" "$USER_NAME" >>"$LOG_FILE" 2>&1 &
+    fi
+
+    echo $! > "$PID_FILE"
+    exit 0
+    ;;
+  is-active)
+    PID_FILE="$PID_DIR/${SERVICE}.pid"
+    if [ -f "$PID_FILE" ]; then
+      PID=$(cat "$PID_FILE") || true
+      if [ -n "${PID:-}" ] && kill -0 "$PID" 2>/dev/null; then
+        echo "active"
+        exit 0
+      fi
+    fi
+    echo "inactive"
+    exit 3
+    ;;
+  reload)
+    if [ "$SERVICE" = "nginx" ]; then
+      nginx -s reload
+      exit $?
+    fi
+    exit 0
+    ;;
+  *)
+    echo "unsupported systemctl command" >&2
+    exit 1
+    ;;
+esac

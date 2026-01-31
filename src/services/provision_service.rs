@@ -16,12 +16,18 @@ pub async fn provision_project(state: &AppState, project: &Project) -> Result<()
     let meta_path = project_root.join("meta");
     let env_path = meta_path.join("env");
 
+    tracing::info!(slug = %slug, "ensure linux user");
     ensure_linux_user(&user, &project_root).await?;
+    tracing::info!(slug = %slug, "ensure project dirs");
     ensure_project_dirs(&[&repo_path, &releases_path, &shared_path, &meta_path]).await?;
+    tracing::info!(slug = %slug, "write env file");
     write_env_file(&env_path, project.port as u16)?;
+    tracing::info!(slug = %slug, "chown project");
     chown_project(&user, &project_root).await?;
 
+    tracing::info!(slug = %slug, "render systemd");
     render_systemd(state, &slug, &user, &project_root, &env_path).await?;
+    tracing::info!(slug = %slug, "render nginx");
     render_nginx(state, project).await?;
 
     Ok(())
@@ -136,6 +142,8 @@ async fn render_nginx(state: &AppState, project: &Project) -> Result<(), AppErro
     let temp_path = conf_dir.join(format!("{}.conf.tmp", project.slug));
     let backup_path = conf_dir.join(format!("{}.conf.bak", project.slug));
 
+    ensure_nginx_include(conf_dir)?;
+
     let mut context = Context::new();
     context.insert("hostname", &project.hostname);
     context.insert("port", &project.port);
@@ -175,6 +183,24 @@ async fn render_nginx(state: &AppState, project: &Project) -> Result<(), AppErro
 
     if backup_path.exists() {
         let _ = std::fs::remove_file(&backup_path);
+    }
+
+    Ok(())
+}
+
+fn ensure_nginx_include(conf_dir: &Path) -> Result<(), AppError> {
+    if let Some(parent) = conf_dir.parent() {
+        let include_path = parent.join("dana.conf");
+        let include_line = format!("include {}/{}.conf;\n", conf_dir.display(), "*");
+        if include_path.exists() {
+            let contents = std::fs::read_to_string(&include_path)?;
+            if !contents.contains(&include_line) {
+                let updated = format!("{}{}", contents, include_line);
+                std::fs::write(include_path, updated)?;
+            }
+        } else {
+            std::fs::write(include_path, include_line)?;
+        }
     }
 
     Ok(())

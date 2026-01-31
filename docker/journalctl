@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+
+SERVICE=""
+LINES=200
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -u)
+      SERVICE="$2"
+      shift 2
+      ;;
+    -n)
+      LINES="$2"
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
+if [ -z "$SERVICE" ]; then
+  echo "missing unit" >&2
+  exit 1
+fi
+
+LOG_FILE="/var/log/dana/${SERVICE}.log"
+if [ ! -f "$LOG_FILE" ]; then
+  exit 0
+fi
+
+tail -n "$LINES" "$LOG_FILE"

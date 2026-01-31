@@ -11,29 +11,28 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub async fn enqueue_deploy(state: &AppState, project_id: &str) -> Result<(), AppError> {
+pub async fn create_deploy_record(
+    pool: &sqlx::SqlitePool,
+    project_id: &str,
+) -> Result<String, AppError> {
     let deploy_id = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO deploys (id, project_id, status) VALUES (?, ?, 'queued')",
     )
     .bind(&deploy_id)
     .bind(project_id)
-    .execute(&state.pool)
+    .execute(pool)
     .await?;
 
-    if state.config.enable_deploy {
-        let state = state.clone();
-        let project_id = project_id.to_string();
-        tokio::spawn(async move {
-            if let Err(err) = run_deploy(&state, &project_id, &deploy_id).await {
-                tracing::error!(error = %err, "deploy failed");
-            }
-        });
-    } else {
-        tracing::warn!(project_id = %project_id, "deploy disabled, job remains queued");
-    }
+    Ok(deploy_id)
+}
 
-    Ok(())
+pub async fn execute_deploy(
+    state: &AppState,
+    project_id: &str,
+    deploy_id: &str,
+) -> Result<(), AppError> {
+    run_deploy(state, project_id, deploy_id).await
 }
 
 async fn run_deploy(state: &AppState, project_id: &str, deploy_id: &str) -> Result<(), AppError> {
@@ -68,7 +67,6 @@ async fn run_deploy_steps(
     prune_releases(state, project).await?;
 
     update_deploy_status(&state.pool, deploy_id, "succeeded", None).await?;
-    update_project_status(&state.pool, &project.id, "active").await?;
     Ok(())
 }
 
@@ -135,7 +133,11 @@ async fn sync_repo(state: &AppState, project: &Project) -> Result<(), AppError> 
     let repo_path = project_root.join("repo");
 
     let user = format!("dana_{}", project.slug);
-    if !repo_path.exists() {
+    let repo_git_dir = repo_path.join(".git");
+    if !repo_git_dir.exists() {
+        if repo_path.exists() {
+            tokio::fs::remove_dir_all(&repo_path).await?;
+        }
         run_as_user(
             &user,
             &project_root,
@@ -190,12 +192,14 @@ async fn build_project(state: &AppState, project: &Project) -> Result<(), AppErr
     let project_root = PathBuf::from(&state.config.projects_root).join(&project.slug);
     let repo_path = project_root.join("repo");
 
-    run_as_user(
-        &user,
-        &repo_path,
-        vec!["npm".into(), "ci".into()],
-    )
-    .await?;
+    let has_lockfile = repo_path.join("package-lock.json").exists()
+        || repo_path.join("npm-shrinkwrap.json").exists();
+    let install_cmd = if has_lockfile {
+        vec!["npm".into(), "ci".into()]
+    } else {
+        vec!["npm".into(), "install".into()]
+    };
+    run_as_user(&user, &repo_path, install_cmd).await?;
     run_as_user(
         &user,
         &repo_path,
@@ -212,9 +216,17 @@ async fn create_release(state: &AppState, project: &Project) -> Result<String, A
     let release_app_path = release_path.join("app");
     let repo_path = project_root.join("repo");
 
-    tokio::fs::create_dir_all(&release_app_path).await?;
-
     let user = format!("dana_{}", project.slug);
+    run_as_user(
+        &user,
+        &project_root,
+        vec![
+            "mkdir".into(),
+            "-p".into(),
+            release_app_path.to_string_lossy().to_string(),
+        ],
+    )
+    .await?;
     run_as_user(
         &user,
         &project_root,
@@ -344,13 +356,6 @@ async fn handle_deploy_failure(
 ) -> Result<(), AppError> {
     if let Some((release_id, path)) = previous {
         if rollback_release(state, project, &release_id, &path).await.is_ok() {
-            update_deploy_status(
-                &state.pool,
-                deploy_id,
-                "rolled_back",
-                Some(&error.to_string()),
-            )
-            .await?;
             return Ok(());
         }
     }
@@ -361,22 +366,6 @@ async fn handle_deploy_failure(
         "failed",
         Some(&error.to_string()),
     )
-    .await?;
-    update_project_status(&state.pool, &project.id, "failed").await?;
-    Ok(())
-}
-
-async fn update_project_status(
-    pool: &sqlx::SqlitePool,
-    project_id: &str,
-    status: &str,
-) -> Result<(), AppError> {
-    sqlx::query(
-        "UPDATE projects SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
-    )
-    .bind(status)
-    .bind(project_id)
-    .execute(pool)
     .await?;
     Ok(())
 }

@@ -1,0 +1,32 @@
+services:
+  danad:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    ports:
+      - "8080:8080"
+      - "8081:80"
+    volumes:
+      - ../config/danad.toml:/etc/dana/danad.toml
+      - ../templates:/opt/dana/templates
+      - dana-data:/srv/dana
+      - /Users/bekhruzbekmirzaliev/keys/dana-deamon.2026-01-29.private-key.pem:/keys/dana.pem
+    environment:
+      - RUST_LOG=info
+  sqlite-web:
+    image: sqlpad/sqlpad:latest
+    environment:
+      - SQLPAD_PORT=3000
+      - SQLPAD_AUTH_DISABLED=true
+      - SQLPAD_CONNECTIONS__dana__name=Dana SQLite
+      - SQLPAD_CONNECTIONS__dana__driver=sqlite
+      - SQLPAD_CONNECTIONS__dana__filename=/srv/dana/dana.db
+    ports:
+      - "8082:3000"
+    volumes:
+      - dana-data:/srv/dana
+    logging:
+      driver: "none"
+
+volumes:
+  dana-data:

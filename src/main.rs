@@ -7,6 +7,7 @@ mod routes;
 mod services;
 
 use core::{config::Config, db, error::AppError, state::AppState};
+use services::job_service;
 use std::{collections::HashSet, sync::Arc};
 use tokio::sync::Mutex;
 use std::net::SocketAddr;
@@ -30,6 +31,8 @@ async fn main() -> Result<(), AppError> {
         http: reqwest::Client::new(),
         deploy_locks: Arc::new(Mutex::new(HashSet::new())),
     };
+
+    job_service::start_worker(state.clone());
 
     let cors = build_cors(&config);
     let app = routes::app_router()
