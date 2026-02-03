@@ -56,6 +56,9 @@ async fn run_deploy_steps(
 ) -> Result<(), AppError> {
     update_deploy_status(&state.pool, deploy_id, "building", None).await?;
     sync_repo(state, project).await?;
+    let (commit_sha, commit_message) = get_commit_info(state, project).await?;
+    update_deploy_commit_info(&state.pool, deploy_id, &commit_sha, commit_message.as_deref())
+        .await?;
     build_project(state, project).await?;
 
     update_deploy_status(&state.pool, deploy_id, "deploying", None).await?;
@@ -63,7 +66,7 @@ async fn run_deploy_steps(
     restart_service(&project.slug).await?;
     verify_health(project.port as u16).await?;
 
-    record_release(state, project, deploy_id, &release_id).await?;
+    record_release(state, project, deploy_id, &release_id, &commit_sha).await?;
     prune_releases(state, project).await?;
 
     update_deploy_status(&state.pool, deploy_id, "succeeded", None).await?;
@@ -285,6 +288,7 @@ async fn record_release(
     project: &Project,
     deploy_id: &str,
     release_id: &str,
+    commit_sha: &str,
 ) -> Result<(), AppError> {
     sqlx::query("UPDATE releases SET is_current = 0 WHERE project_id = ?")
         .bind(&project.id)
@@ -297,12 +301,13 @@ async fn record_release(
     );
 
     sqlx::query(
-        "INSERT INTO releases (id, project_id, deploy_id, release_id, path, is_current) VALUES (?, ?, ?, ?, ?, 1)",
+        "INSERT INTO releases (id, project_id, deploy_id, release_id, commit_sha, path, is_current) VALUES (?, ?, ?, ?, ?, ?, 1)",
     )
     .bind(Uuid::new_v4().to_string())
     .bind(&project.id)
     .bind(deploy_id)
     .bind(release_id)
+    .bind(commit_sha)
     .bind(&release_path)
     .execute(&state.pool)
     .await?;
@@ -418,6 +423,22 @@ async fn update_deploy_status(
     Ok(())
 }
 
+async fn update_deploy_commit_info(
+    pool: &sqlx::SqlitePool,
+    deploy_id: &str,
+    commit_sha: &str,
+    commit_message: Option<&str>,
+) -> Result<(), AppError> {
+    sqlx::query("UPDATE deploys SET commit_sha = ?, commit_message = ? WHERE id = ?")
+        .bind(commit_sha)
+        .bind(commit_message)
+        .bind(deploy_id)
+        .execute(pool)
+        .await?;
+
+    Ok(())
+}
+
 async fn fetch_project(pool: &sqlx::SqlitePool, project_id: &str) -> Result<Project, AppError> {
     let project = sqlx::query_as::<_, Project>(
         "SELECT id, owner_user_id, slug, repo_full_name, repo_id, branch, subdomain, hostname, port, status, installation_id, created_at, updated_at, approved_at FROM projects WHERE id = ?",
@@ -443,4 +464,58 @@ async fn run_as_user(user: &str, workdir: &Path, args: Vec<String>) -> Result<()
     }
 
     Ok(())
+}
+
+async fn run_as_user_output(
+    user: &str,
+    workdir: &Path,
+    args: Vec<String>,
+) -> Result<String, AppError> {
+    let output = Command::new("sudo")
+        .arg("-u")
+        .arg(user)
+        .args(args)
+        .current_dir(workdir)
+        .output()
+        .await?;
+
+    if !output.status.success() {
+        return Err(AppError::BadRequest("command failed".into()));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+async fn get_commit_info(
+    state: &AppState,
+    project: &Project,
+) -> Result<(String, Option<String>), AppError> {
+    let user = format!("dana_{}", project.slug);
+    let project_root = PathBuf::from(&state.config.projects_root).join(&project.slug);
+    let repo_path = project_root.join("repo");
+
+    let sha_output = run_as_user_output(&user, &repo_path, vec![
+        "git".into(),
+        "rev-parse".into(),
+        "HEAD".into(),
+    ])
+    .await?;
+    let commit_sha = sha_output.trim().to_string();
+
+    let message_output = run_as_user_output(&user, &repo_path, vec![
+        "git".into(),
+        "log".into(),
+        "-1".into(),
+        "--pretty=%B".into(),
+    ])
+    .await?;
+    let commit_message = message_output.trim().to_string();
+
+    let commit_message = if commit_message.is_empty() {
+        None
+    } else {
+        Some(commit_message)
+    };
+
+    Ok((commit_sha, commit_message))
 }

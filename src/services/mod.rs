@@ -5,6 +5,7 @@ pub mod github_app_service;
 pub mod github_install_service;
 pub mod job_service;
 pub mod jwt_service;
+pub mod lifecycle_service;
 pub mod provision_service;
 pub mod project_service;
 pub mod user_service;

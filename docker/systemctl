@@ -80,6 +80,18 @@ case "$COMMAND" in
     fi
     exit 0
     ;;
+  stop)
+    PID_FILE="$PID_DIR/${SERVICE}.pid"
+    if [ -f "$PID_FILE" ]; then
+      PID=$(cat "$PID_FILE") || true
+      if [ -n "${PID:-}" ] && kill -0 "$PID" 2>/dev/null; then
+        kill "$PID" || true
+        sleep 1
+      fi
+      rm -f "$PID_FILE"
+    fi
+    exit 0
+    ;;
   *)
     echo "unsupported systemctl command" >&2
     exit 1

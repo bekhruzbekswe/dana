@@ -28,7 +28,7 @@ pub async fn provision_project(state: &AppState, project: &Project) -> Result<()
     tracing::info!(slug = %slug, "render systemd");
     render_systemd(state, &slug, &user, &project_root, &env_path).await?;
     tracing::info!(slug = %slug, "render nginx");
-    render_nginx(state, project).await?;
+    render_nginx_for_project(state, project).await?;
 
     Ok(())
 }
@@ -136,7 +136,10 @@ async fn render_systemd(
     Ok(())
 }
 
-async fn render_nginx(state: &AppState, project: &Project) -> Result<(), AppError> {
+pub async fn render_nginx_for_project(
+    state: &AppState,
+    project: &Project,
+) -> Result<(), AppError> {
     let conf_dir = Path::new(&state.config.nginx_conf_dir);
     let conf_path = conf_dir.join(format!("{}.conf", project.slug));
     let temp_path = conf_dir.join(format!("{}.conf.tmp", project.slug));
